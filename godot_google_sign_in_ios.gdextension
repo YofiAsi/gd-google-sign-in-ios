@@ -1,0 +1,24 @@
+[configuration]
+entry_symbol = "godot_google_sign_in_ios_entry"
+compatibility_minimum = 4.2
+
+[libraries]
+; iOS device + simulator build of the SwiftGodot GDExtension wrapping the
+; GoogleSignIn iOS SDK. Built from Sources/ by build.sh (locally on a Mac) or
+; by the repo's CI, which publishes the result to the `plugin` branch.
+ios = "res://addons/GodotGoogleSignInIOS/bin/GodotGoogleSignInIOS.xcframework"
+
+; Desktop editor stubs — no-op entry points (Stub/godot_google_sign_in_ios_stub.c)
+; that keep Windows/Linux editors from erroring on a missing library. They do NOT
+; register GoogleSignInClient: ClassDB.class_exists("GoogleSignInClient") stays
+; false off-device, which is the intended availability check.
+windows.x86_64 = "res://addons/GodotGoogleSignInIOS/bin/godot_google_sign_in_ios_stub.windows.x86_64.dll"
+linux.x86_64 = "res://addons/GodotGoogleSignInIOS/bin/godot_google_sign_in_ios_stub.linux.x86_64.so"
+
+[dependencies]
+; SwiftGodot runtime the extension links against; Godot embeds it into the
+; exported .ipa alongside the extension framework.
+ios = { "res://addons/GodotGoogleSignInIOS/bin/SwiftGodot.xcframework" : "" }
+
+[icons]
+GoogleSignInClient = ""
