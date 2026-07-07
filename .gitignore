@@ -1,0 +1,14 @@
+# Build outputs — binaries live only on the CI-published `plugin` branch.
+build/
+.build/
+addons/GodotGoogleSignInIOS/bin/
+.tmp/
+dist/
+
+# Xcode / SwiftPM
+DerivedData/
+*.xcodeproj
+.swiftpm/
+
+# macOS
+.DS_Store

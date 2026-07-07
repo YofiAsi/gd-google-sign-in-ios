@@ -1,0 +1,142 @@
+name: Build iOS plugin and publish plugin branch
+
+# Rebuilds the iOS xcframeworks from the Swift source (so the binaries are
+# verifiably source-built, not committed blobs), compiles the tiny desktop
+# editor stubs, assembles the addon folder, and publishes it to the `plugin`
+# branch that game projects consume as a git submodule — the same shape as
+# YofiAsi/gd-google-sign-in (Android).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  # SwiftGodot revision Package.swift pins; the stubs only need its GDExtension
+  # header, which is a stable C API.
+  SWIFTGODOT_REV: 8122086c57b803c11ec5d01faf1f2449583cd374
+
+jobs:
+  build-stub-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch GDExtension header
+        run: |
+          mkdir -p .tmp/gdextension
+          curl -fsSL \
+            "https://raw.githubusercontent.com/migueldeicaza/SwiftGodot/${SWIFTGODOT_REV}/Sources/GDExtension/include/gdextension_interface.h" \
+            -o .tmp/gdextension/gdextension_interface.h
+
+      - name: Build Linux x64 stub
+        run: |
+          mkdir -p dist
+          cc -std=c11 -Wall -Wextra -shared -fPIC \
+            -I .tmp/gdextension \
+            Stub/godot_google_sign_in_ios_stub.c \
+            -o dist/godot_google_sign_in_ios_stub.linux.x86_64.so
+
+      - name: Upload Linux stub
+        uses: actions/upload-artifact@v4
+        with:
+          name: stub-linux-x64
+          path: dist/*.so
+          if-no-files-found: error
+
+  build-stub-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch GDExtension header
+        run: |
+          New-Item -ItemType Directory -Force -Path .tmp/gdextension | Out-Null
+          Invoke-WebRequest `
+            -Uri "https://raw.githubusercontent.com/migueldeicaza/SwiftGodot/$env:SWIFTGODOT_REV/Sources/GDExtension/include/gdextension_interface.h" `
+            -OutFile ".tmp/gdextension/gdextension_interface.h"
+
+      - name: Build Windows x64 stub
+        shell: cmd
+        run: |
+          if not exist dist mkdir dist
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find Common7\Tools\VsDevCmd.bat`) do set "VSDEVCMD=%%i"
+          if not defined VSDEVCMD exit /b 1
+          call "%VSDEVCMD%" -arch=x64
+          cl /std:c11 /W4 /LD /I .tmp\gdextension Stub\godot_google_sign_in_ios_stub.c /link /OUT:dist\godot_google_sign_in_ios_stub.windows.x86_64.dll
+          if errorlevel 1 exit /b 1
+
+      - name: Upload Windows stub
+        uses: actions/upload-artifact@v4
+        with:
+          name: stub-windows-x64
+          path: dist/*.dll
+          if-no-files-found: error
+
+  build-and-publish:
+    needs: [build-stub-linux, build-stub-windows]
+    if: github.actor != 'github-actions[bot]'
+    # macos-26 image: the pinned SwiftGodot declares swift-tools-version 6.3,
+    # which needs the Xcode 26.1+ toolchain.
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select newest Xcode
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          echo "Selecting $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Build iOS xcframeworks
+        run: ./build.sh
+
+      - name: Download Linux stub
+        uses: actions/download-artifact@v4
+        with:
+          name: stub-linux-x64
+          path: addons/GodotGoogleSignInIOS/bin
+
+      - name: Download Windows stub
+        uses: actions/download-artifact@v4
+        with:
+          name: stub-windows-x64
+          path: addons/GodotGoogleSignInIOS/bin
+
+      - name: Verify addon contents
+        run: |
+          set -euo pipefail
+          test -d addons/GodotGoogleSignInIOS/bin/GodotGoogleSignInIOS.xcframework
+          test -d addons/GodotGoogleSignInIOS/bin/SwiftGodot.xcframework
+          test -f addons/GodotGoogleSignInIOS/bin/godot_google_sign_in_ios_stub.linux.x86_64.so
+          test -f addons/GodotGoogleSignInIOS/bin/godot_google_sign_in_ios_stub.windows.x86_64.dll
+          test -f addons/GodotGoogleSignInIOS/godot_google_sign_in_ios.gdextension
+          test -f addons/GodotGoogleSignInIOS/plugin.cfg
+          find addons/GodotGoogleSignInIOS -type f | sort
+
+      - name: Upload addon as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotGoogleSignInIOS-addon
+          path: addons/GodotGoogleSignInIOS
+          if-no-files-found: error
+
+      - name: Publish addon to plugin branch
+        uses: s0/git-publish-subdir-action@develop
+        env:
+          REPO: self
+          BRANCH: plugin
+          FOLDER: addons/GodotGoogleSignInIOS
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MESSAGE: 'Publish addon built from {sha} ({msg})'
